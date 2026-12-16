@@ -24,7 +24,7 @@ struct rfcable_det_data {
 	int status_gpio;
 };
 static ssize_t rfcable_det_status(struct file *f_det, char __user *buf, size_t count, loff_t *boff) {
-	char out_buf[PAGE_SIZE];
+	char out_buf[sizeof("-2147483648\n")];
 	int ret = 0;
 	ssize_t out_length = 0, real_len = 0;
 	struct rfcable_det_data *data = pde_data(file_inode(f_det));
@@ -33,7 +33,8 @@ static ssize_t rfcable_det_status(struct file *f_det, char __user *buf, size_t c
 		return -EFAULT;
 	}
 	pr_info("[RFCableDet]detected GPIO is %d\n", data->status_gpio);
-	out_length = sprintf(out_buf, "%d\n", gpio_get_value(data->status_gpio));
+	out_length = scnprintf(out_buf, sizeof(out_buf), "%d\n",
+			       gpio_get_value(data->status_gpio));
 	if (out_length > *boff)
 		out_length -= *boff;
 	else
