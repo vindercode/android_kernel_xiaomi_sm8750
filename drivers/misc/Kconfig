@@ -611,4 +611,8 @@ config XIAOMI_HARDWARE_INFO
 	  Expose the board and component identifiers reported by Xiaomi
 	  peripheral drivers. The module is called hardware_info.
 
+if MACH_XIAOMI_MIST
+source "drivers/misc/radio_cable_det/Kconfig"
+endif
+
 endmenu
