@@ -204,6 +204,10 @@ source "drivers/input/misc/Kconfig"
 
 source "drivers/input/rmi4/Kconfig"
 
+config XIAOMI_FINGERPRINT
+	tristate "Xiaomi SPI fingerprint sensor"
+	depends on MACH_XIAOMI_MIST && SPI && OF && GPIOLIB
+
 endif
 
 menu "Hardware I/O ports"
