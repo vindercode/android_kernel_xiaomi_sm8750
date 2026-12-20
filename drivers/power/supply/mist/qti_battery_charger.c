@@ -39,7 +39,7 @@
 #include <scsi/scsi_cmnd.h>
 #include <scsi/scsi_host.h>
 #include <linux/completion.h>
-#include "../../scsi/sd.h"
+#include "../../../scsi/sd.h"
 #include <linux/platform_device.h>
 #include <linux/kernel.h>
 #include <linux/module.h>

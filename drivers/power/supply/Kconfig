@@ -424,6 +424,7 @@ config BATTERY_TWL4030_MADC
 
 config QTI_BATTERY_CHARGER
 	tristate "QTI Glink battery charger"
+	depends on !MACH_XIAOMI_MIST || (RUST_DETECTION && XIAOMI_HARDWARE_INFO && QCOM_PANEL_EVENT_NOTIFIER && BLK_DEV_SD)
 	depends on QTI_PMIC_GLINK
 	help
 	  Say Y here to enable Qualcomm Technologies, Inc. battery charger
