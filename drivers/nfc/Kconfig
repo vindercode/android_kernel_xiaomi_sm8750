@@ -70,4 +70,9 @@ source "drivers/nfc/st-nci/Kconfig"
 source "drivers/nfc/nxp-nci/Kconfig"
 source "drivers/nfc/s3fwrn5/Kconfig"
 source "drivers/nfc/st95hf/Kconfig"
+
+if MACH_XIAOMI_MIST
+source "drivers/nfc/tmsdrv/Kconfig"
+endif
+
 endmenu
