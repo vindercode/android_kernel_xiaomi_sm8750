@@ -615,4 +615,8 @@ if MACH_XIAOMI_MIST
 source "drivers/misc/radio_cable_det/Kconfig"
 endif
 
+if MACH_XIAOMI_MIST && ANDROID_VENDOR_HOOKS
+source "drivers/misc/xiaomi/iorap2/Kconfig"
+endif
+
 endmenu
