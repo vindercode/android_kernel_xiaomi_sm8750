@@ -243,4 +243,8 @@ source "drivers/hte/Kconfig"
 
 source "drivers/cdx/Kconfig"
 
+if MACH_XIAOMI_MIST
+source "drivers/mist_factory_temp/Kconfig"
+endif
+
 endmenu
