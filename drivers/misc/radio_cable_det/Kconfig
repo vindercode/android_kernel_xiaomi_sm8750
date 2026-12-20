@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config RFCABLE_DETECT
 	tristate "LXCOM radio cable detection"
 	default n

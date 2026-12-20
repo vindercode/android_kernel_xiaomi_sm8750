@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 // MIUI ADD: MiSight_LogEnhance
 #ifndef _EVENT_MIEVENT_H_
 #define _EVENT_MIEVENT_H_

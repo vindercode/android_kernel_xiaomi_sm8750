@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config LX_THERMAL_INTERFACE
 	tristate "lx factory thermal NTC GET TEMP"
 	depends on THERMAL

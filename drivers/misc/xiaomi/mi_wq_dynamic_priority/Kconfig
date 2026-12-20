@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config MI_FEATURE_WQ_DYNPRIO
     tristate "workqueue dynamic priority"
     default n

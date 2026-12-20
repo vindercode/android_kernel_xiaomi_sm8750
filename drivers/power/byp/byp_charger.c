@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include "byp_charger.h"
 
 /*********************I2C API*********************/

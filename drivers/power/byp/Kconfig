@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config POWER_BYP
 	tristate "power byp support"
 	select REGMAP_I2C

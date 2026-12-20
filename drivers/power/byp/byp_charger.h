@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef _BYP_CHARGER_H_
 #define _BYP_CHARGER_H_
 

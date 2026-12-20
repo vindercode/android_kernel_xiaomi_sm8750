@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2018 XiaoMi, Inc.
 # Makefile for the fingerprint device.
 #
