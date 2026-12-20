@@ -100,4 +100,3 @@ int hardwareinfo_set_prop(int cmd, const char *name);
 int hardwareinfo_get_prop(int cmd, char *name);
 
 #endif //__HARDWARE_H__
-

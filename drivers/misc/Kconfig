@@ -604,4 +604,11 @@ source "drivers/misc/cardreader/Kconfig"
 source "drivers/misc/uacce/Kconfig"
 source "drivers/misc/pvpanic/Kconfig"
 source "drivers/misc/mchp_pci1xxxx/Kconfig"
+config XIAOMI_HARDWARE_INFO
+	tristate "Xiaomi hardware identification"
+	depends on ARCH_QCOM && PROC_FS
+	help
+	  Expose the board and component identifiers reported by Xiaomi
+	  peripheral drivers. The module is called hardware_info.
+
 endmenu

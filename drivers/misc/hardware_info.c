@@ -223,7 +223,7 @@ static int boardinfo_probe(struct platform_device *pdev)
 	int rc = 0;
 
 	printk("%s: start\n", __func__);
-  
+
 	rc = device_create_file(dev, &dev_attr_boardinfo);
 	if (rc < 0)
 		return rc;
@@ -254,7 +254,7 @@ static struct miscdevice hardwareinfo_device = {
 	.name = "hardwareinfo",
 	.fops = &hardwareinfo_fops,
 };
-  
+
 static struct of_device_id boardinfo_of_match[] = {
 	{ .compatible = "wt:boardinfo", },
 	{}
@@ -301,4 +301,3 @@ module_exit(hardwareinfo_exit_module);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Ming He <heming@wingtech.com>");
-
