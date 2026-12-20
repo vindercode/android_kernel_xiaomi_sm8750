@@ -128,11 +128,10 @@ struct ChargerPartition {
   struct scsi_device *sdev;
   struct delayed_work charger_partition_work;
   int part_info_part_number;
-  char *part_info_part_name;
-  //bool is_charger_partition_rdy;
 };
 static struct ChargerPartition *charger_partition;
-static void* rw_buf;
+static DEFINE_MUTEX(charger_partition_lock);
+static void *rw_buf;
 static bool chg_parti_is_rdy = false;
 typedef struct part {
   sector_t part_start;
@@ -833,7 +832,6 @@ static int charger_scsi_read_partition(struct scsi_device *sdev, void *buf, uint
     pr_err("chargerPartition %s 2\n", __func__);
     return ret;
   }
-  sdev->host->eh_noresume = 1;
 
   // Fill in the CDB with SCSI command structure
   memset (cdb, 0, sizeof(cdb));
@@ -856,13 +854,7 @@ static int charger_scsi_read_partition(struct scsi_device *sdev, void *buf, uint
       req_flags_t rq_flags, int *resid);
 #endif
   ret = scsi_execute_cmd(sdev, cdb, REQ_OP_DRV_IN, buf, (blocks * PART_BLOCK_SIZE), HZ, 2, &exec_args);
-  //ret = scsi_execute(sdev, cdb, DMA_FROM_DEVICE, buf, (blocks * PART_BLOCK_SIZE),NULL, &sshdr, HZ, 2, 0,0, 0);
-  if (ret) {
-    pr_err("chargerPartition %s read error %d\n", __func__, ret);
-    return ret;
-  }
   scsi_device_put(sdev);
-  sdev->host->eh_noresume = 0;
   return ret;
 }
 
@@ -889,7 +881,6 @@ static int charger_scsi_write_partition(struct scsi_device *sdev, void *buf, uin
     pr_err("chargerPartition %s get scsi fail\n", __func__);
     return ret;
   }
-  sdev->host->eh_noresume = 1;
 
   // Fill in the CDB with SCSI command structure
   memset (cdb, 0, sizeof(cdb));
@@ -904,14 +895,7 @@ static int charger_scsi_write_partition(struct scsi_device *sdev, void *buf, uin
   cdb[8] = (blocks) & 0xff;
   cdb[9] = 0;                     // Control
   ret = scsi_execute_cmd(sdev, cdb, REQ_OP_DRV_OUT, buf, (blocks * PART_BLOCK_SIZE), HZ, 2, &exec_args);
-  //ret = scsi_execute(sdev, cdb, DMA_TO_DEVICE, buf, (blocks * PART_BLOCK_SIZE),NULL, &sshdr, HZ, 2, 0,0, 0);
-  if (ret) {
-    pr_err("chargerPartition %s write error %d\n", __func__, ret);
-    return ret;
-  }
   scsi_device_put(sdev);
-  sdev->host->eh_noresume = 0;
-  pr_err("chargerPartition debug write done");
   return ret;
 }
 
@@ -947,12 +931,16 @@ int charger_partition_alloc(u8 charger_partition_host_type, u8 charger_partition
   if (ret) {
     pr_err("chargerPartition %s charger read error %d\n", __func__, ret);
     kfree(rw_buf);
+    rw_buf = NULL;
     return -1;
   }
   pr_err("chargerPartition %s avaliable:%u\n", __func__, ((charger_partition_header *)rw_buf)->avaliable);
-  if (0 == ((charger_partition_header *)rw_buf)->avaliable) {
+  if (((charger_partition_header *)rw_buf)->magic != CHARGER_PARTITION_MAGIC ||
+      ((charger_partition_header *)rw_buf)->version != 2 ||
+      !((charger_partition_header *)rw_buf)->avaliable) {
     pr_err("chargerPartition %s not avaliable, can't do rw now!\n", __func__);
     kfree(rw_buf);
+    rw_buf = NULL;
     return -1;
   }
   ((charger_partition_header *)rw_buf)->avaliable = 0;
@@ -961,6 +949,7 @@ int charger_partition_alloc(u8 charger_partition_host_type, u8 charger_partition
   if (ret) {
     pr_err("chargerPartition %s charger write error %d\n", __func__, ret);
     kfree(rw_buf);
+    rw_buf = NULL;
     return -1;
   }
 
@@ -973,7 +962,7 @@ int charger_partition_dealloc(u8 charger_partition_host_type, u8 charger_partiti
 {
   int ret = 0;
 
-  if (!chg_parti_is_rdy) {
+  if (!chg_parti_is_rdy || !rw_buf) {
     pr_err("chargerPartition charger partition not rdy, can't do rw!");
     return -1;
   }
@@ -995,7 +984,14 @@ int charger_partition_dealloc(u8 charger_partition_host_type, u8 charger_partiti
   if (ret) {
     pr_err("chargerPartition %s charger read error %d\n", __func__, ret);
     kfree(rw_buf);
+    rw_buf = NULL;
     return -1;
+  }
+  if (((charger_partition_header *)rw_buf)->magic != CHARGER_PARTITION_MAGIC ||
+      ((charger_partition_header *)rw_buf)->version != 2) {
+    kfree(rw_buf);
+    rw_buf = NULL;
+    return -EINVAL;
   }
   ((charger_partition_header *)rw_buf)->avaliable = 1;
   pr_err("chargerPartition %s set avaliable:%u\n", __func__, ((charger_partition_header *)rw_buf)->avaliable);
@@ -1003,10 +999,12 @@ int charger_partition_dealloc(u8 charger_partition_host_type, u8 charger_partiti
   if (ret) {
     pr_err("chargerPartition %s charger write error %d\n", __func__, ret);
     kfree(rw_buf);
+    rw_buf = NULL;
     return -1;
   }
 
   kfree(rw_buf);
+  rw_buf = NULL;
   return ret;
 }
 EXPORT_SYMBOL(charger_partition_dealloc);
@@ -1080,7 +1078,8 @@ int charger_partition_write(u8 charger_partition_host_type, u8 charger_partition
     return -1;
   }
 */
-  memcpy(rw_buf, buf, size);
+  if (buf != rw_buf)
+    memcpy(rw_buf, buf, size);
 
   ret = charger_scsi_write_partition(charger_partition->sdev, rw_buf, (part_info.part_start + charger_partition_info_type), CHARGER_PARTITION_RWSIZE / PART_BLOCK_SIZE);
   if (ret) {
@@ -1103,31 +1102,21 @@ static bool look_up_scsi_device(int lun)
     return false;
 
   charger_partition->sdev = scsi_device_lookup(shost, 0, 0, lun);
-  if (!charger_partition->sdev)
-    return false;
-
   scsi_host_put(shost);
-  return true;
-}
-
-static bool check_device_is_correct(void)
-{
-  pr_err("chargerPartition %s proc name is %s", __func__, charger_partition->sdev->host->hostt->proc_name);
-  if (strncmp(charger_partition->sdev->host->hostt->proc_name, UFSHCD, strlen(UFSHCD))) {
-    /*check if the device is ufs. If not, just return directly.*/
-    pr_err("chargerPartition %s proc name is not ufshcd, name: %s", __func__, charger_partition->sdev->host->hostt->proc_name);
-    return false;
-  }
-
-  return true;
+  return charger_partition->sdev != NULL;
 }
 
 static bool get_charger_partition_info(void)
 {
-  struct scsi_disk *sdkp = NULL;
+  struct scsi_disk *sdkp;
   struct scsi_device *sdev = charger_partition->sdev;
   int part_number = charger_partition->part_info_part_number;
   struct block_device *part;
+  const unsigned int sectors = PART_BLOCK_SIZE / PART_SECTOR_SIZE;
+
+  if (!sdev->host->hostt->proc_name ||
+      strcmp(sdev->host->hostt->proc_name, UFSHCD))
+    return false;
 
   if (!sdev->sdev_gendev.driver_data) {
     pr_err("chargerPartition %s scsi disk is null\n", __func__);
@@ -1140,62 +1129,25 @@ static bool get_charger_partition_info(void)
     return false;
   }
 
-  charger_partition->part_info_part_name = sdkp->disk->disk_name;
-  pr_err("chargerPartition %s partion: %s-%d \n",
-      __func__, charger_partition->part_info_part_name, part_number);
-
+  /* The partition number alone cannot identify a writable charger region. */
+  rcu_read_lock();
   part = xa_load(&sdkp->disk->part_tbl, part_number);
-  if (!part) {
-    pr_err("chargerPartition %s device is null\n", __func__);
+  if (!part || !part->bd_meta_info ||
+      strncmp(part->bd_meta_info->volname, PARTITION_NAME, sizeof(PARTITION_NAME)) ||
+      bdev_logical_block_size(part) != PART_BLOCK_SIZE ||
+      !part->bd_start_sect || part->bd_start_sect % sectors ||
+      bdev_nr_sectors(part) / sectors < CHARGER_PARTITION_INFO_LAST ||
+      part->bd_start_sect / sectors > U32_MAX - CHARGER_PARTITION_INFO_LAST) {
+    rcu_read_unlock();
     return false;
   }
-
-  pr_err("[ChgPartition] partition name %s\n",part->bd_meta_info->volname);
-  if (strncmp(part->bd_meta_info->volname, "charger", sizeof("charger"))) {
-    pr_err("[ChgPartition] this is not charger partition\n");
-//    return false;
-  }
-  part_info.part_start = part->bd_start_sect * PART_SECTOR_SIZE / PART_BLOCK_SIZE;
-  part_info.part_size = bdev_nr_sectors(part) * PART_SECTOR_SIZE / PART_BLOCK_SIZE;
-
-  pr_err("chargerPartition %s partion: %s start %llu(block) size %llu(block)\n",
-      __func__, charger_partition->part_info_part_name, part_info.part_start, part_info.part_size);
+  part_info.part_start = part->bd_start_sect / sectors;
+  part_info.part_size = bdev_nr_sectors(part) / sectors;
+  rcu_read_unlock();
   return true;
 }
 
-int get_hwc_from_cmdline(char *hwc)
-{
-  struct device_node *of_chosen = NULL;
-  char *bootargs = NULL;
-  char androidboot[24];
-  char *phwc = NULL;
-
-  of_chosen = of_find_node_by_path("/chosen");
-  if (of_chosen) {
-    bootargs = (char *)of_get_property(of_chosen, "bootargs", NULL);
-    if (!bootargs) {
-      pr_err("%s search bootargs property failed\n", __func__);
-    } else {
-      phwc = strstr(bootargs, "androidboot.hwc");
-      if (phwc) {
-        memset(androidboot, 0, sizeof(androidboot));
-        strncpy(androidboot, phwc, sizeof(androidboot));
-        sscanf(androidboot, "androidboot.hwc=%s", hwc);
-        //pr_err("hwc is %s \n", *hwc);
-      } else {
-        pr_err("search androidboot.hwc failed\n");
-        return -EINVAL;
-      }
-    }
-  } else {
-    pr_err("search chosen node failed\n");
-    return -EINVAL;
-  }
-
-  return 0;
-}
-
-int check_charger_partition_header(void)
+static int check_charger_partition_header(void)
 {
   int ret = 0;
   charger_partition_header *header = NULL;
@@ -1214,9 +1166,9 @@ int check_charger_partition_header(void)
   }
   pr_err("chargerPartition %s magic:0x%0x, version:%d\n", __func__, header->magic, header->version);
 
-  if (header->magic != CHARGER_PARTITION_MAGIC) {
-    pr_err("chargerPartition %s magic error, set to default!\n", __func__);
-    header->magic = CHARGER_PARTITION_MAGIC;
+  if (header->magic != CHARGER_PARTITION_MAGIC || header->version != 2) {
+    kfree(header);
+    return -EINVAL;
   }
   header->initialized = 1;
   header->avaliable = 1;
@@ -1237,42 +1189,14 @@ int check_charger_partition_header(void)
   }
   pr_err("chargerPartition %s magic:0x%0x, version:%d\n", __func__, header->magic, header->version);
 
+  if (header->magic != CHARGER_PARTITION_MAGIC || header->version != 2 ||
+      !header->initialized || !header->avaliable)
+    ret = -EIO;
   kfree(header);
   return ret;
 }
 
-int get_charger_partition_info_1(void)
-{
-  int ret = 0;
-  charger_partition_info_1 *info_1 = NULL;
-
-  ret = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-  if (ret < 0) {
-    pr_err("chargerPartition %s failed to alloc\n", __func__);
-    return -1;
-  }
-
-  info_1 = (charger_partition_info_1 *)charger_partition_read(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-  if (!info_1) {
-    pr_err("chargerPartition %s failed to read\n", __func__);
-    ret = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-    if (ret < 0) {
-      pr_err("chargerPartition %s failed to dealloc\n", __func__);
-      return -1;
-    }
-    return -1;
-  }
-  pr_err("ChgPartition %s ret: %d, info_1->mishow: 0x%0x, zero_speed_mode: %u, power_off_mode: %u\n", __func__, ret, info_1->mishow, info_1->zero_speed_mode, info_1->power_off_mode);
-
-  ret = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-  if (ret < 0) {
-    pr_err("chargerPartition %s failed to dealloc\n", __func__);
-    return -1;
-  }
-  return 0;
-}
-
-int set_charger_partition_info_1(void)
+static int set_charger_partition_info_1(void)
 {
   int ret = 0;
   charger_partition_info_1 *info_1 = NULL;
@@ -1330,175 +1254,101 @@ static int eu_mode = 0;
 static void charger_partition_work(struct work_struct *work)
 {
   int lun = 0, ret = 0;
-  char HWC[16] = { 0 };
   int is_mishow_kpoc;
 
-  ret = get_hwc_from_cmdline(HWC);
-  if (!ret) {
-    pr_info("chargerPartition %s get HWC success: %s\n", __func__, HWC);
-    if (!strncmp(HWC, "CN", 2)) {
-      pr_info("chargerPartition %s CN machine \n", __func__);
-      charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
-    } else if(!strncmp(HWC, "India", 5)) {
-      pr_info("chargerPartition %s Indial machine \n", __func__);
-      charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
-    } else if(!strncmp(HWC, "Global", 5)) {
-      pr_info("chargerPartition %s Global machine %d \n", __func__,charger_partition->part_info_part_number);
-      charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
-    } else {
-      pr_info("chargerPartition %s other machine \n", __func__);
-      charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
-    }
-  } else {
-    pr_err("chargerPartition %s get HWC failed, use defalut SDA part_no\n", __func__);
-    charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
-  }
-
-  //1. find charger partition
+  charger_partition->part_info_part_number = DEFAULT_SDA_PART_NO;
   for (lun = 0; lun < 6; lun++) {
-    /*find charger partition scsi device*/
-    if (!look_up_scsi_device(lun)) {
-      pr_err("chargerPartition %s not find, continue...\n", __func__);
+    if (!look_up_scsi_device(lun))
+      continue;
+    if (!get_charger_partition_info() || check_charger_partition_header()) {
+      scsi_device_put(charger_partition->sdev);
+      charger_partition->sdev = NULL;
       continue;
     }
 
-    /*check device is correct*/
-    if (!check_device_is_correct()) {
-      pr_err("chargerPartition %s not find finally, won't read charger partition!!!\n",
-        __func__);
+    mutex_lock(&charger_partition_lock);
+    chg_parti_is_rdy = true;
+    ret = set_charger_partition_info_1();
+    if (ret)
+      chg_parti_is_rdy = false;
+    mutex_unlock(&charger_partition_lock);
+    if (ret)
       return;
-    }
 
-    if (get_charger_partition_info()) {
-      pr_info("chargerPartition %s get partition info ok\n", __func__);
-      chg_parti_is_rdy = true;
-      check_charger_partition_header();
-      /*reset info_1: power_off_mode and zero_speed_mode*/
-      get_charger_partition_info_1();
-      set_charger_partition_info_1();
-      get_charger_partition_info_1();
-      ret = charger_partition_get_prop(CHARGER_PARTITION_PROP_EU_MODE, &eu_mode);
-      is_mishow_kpoc = charger_partition_get_is_mishow_kpoc();
-      if (g_bcdev){
-        ret = write_property_id(g_bcdev, &g_bcdev->psy_list[PSY_TYPE_XM], XM_PROP_IS_MISHOW_KPOC, is_mishow_kpoc);
-        if (ret < 0) {
-          pr_err("XM_PROP_IS_MISHOW_KPOC 2 rc = %d fail\n", ret);
-        } else {
-          pr_info("[charger] %s set XM_PROP_IS_MISHOW_KPOC ok 2, is_mishow_kpoc:%d\n", __func__, is_mishow_kpoc);
-        }
-      }
-
-      if (ret < 0) {
-        pr_err("%s: get prop failed, ret = %d \n", __func__, ret);
-        return;
-      }
-      break;
+    ret = charger_partition_get_prop(CHARGER_PARTITION_PROP_EU_MODE, &eu_mode);
+    if (ret)
+      pr_err("Failed to read EU mode: %d\n", ret);
+    is_mishow_kpoc = charger_partition_get_is_mishow_kpoc();
+    if (g_bcdev) {
+      ret = write_property_id(g_bcdev, &g_bcdev->psy_list[PSY_TYPE_XM],
+                              XM_PROP_IS_MISHOW_KPOC, is_mishow_kpoc);
+      if (ret < 0)
+        pr_err("Failed to set KPOC mode: %d\n", ret);
     }
+    return;
   }
+  pr_err("No valid charger partition found\n");
 }
 
 int charger_partition_set_prop(int type, int val)
 {
-  int rc = 0;
-  charger_partition_info_1 *info_1 = NULL;
-  charger_partition_info_2 *info_2 = NULL;
-  if (!chg_parti_is_rdy) {
-    pr_err("[ChgPartition] charger partition not rdy, can't set prop!");
-    return -EINVAL;
-  }
-  pr_err("[ChgPartition] %s: set %d to %u \n", __func__, type, val);
-  switch(type)
-  {
-    case CHARGER_PARTITION_PROP_MISHOW:
-      rc = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to alloc\n", __func__);
-        return -EINVAL;
-      }
-      info_1 = (charger_partition_info_1 *)charger_partition_read(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-		  if(!info_1) {
-			  pr_err("[ChgPartition] failed to read\n");
-			  return -1;
-		  }
-		  info_1->mishow = val;
-      pr_err("ChgPartition debug info_1: %p, info_1->mishow:%d\n", info_1, info_1->mishow);
-      rc = charger_partition_write(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, (void *)info_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to write\n", __func__);
-        return -EINVAL;
-      }
-      pr_err("ChgPartition debug info_1->mishow after write:%d\n", info_1->mishow);
-      rc = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to dealloc\n", __func__);
-        return -EINVAL;
-      }
-		  break;
-    case CHARGER_PARTITION_PROP_POWER_OFF_MODE:
-      rc = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to alloc\n", __func__);
-        return -EINVAL;
-      }
-      info_1 = (charger_partition_info_1 *)charger_partition_read(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-		  if(!info_1) {
-			  pr_err("[ChgPartition] failed to read\n");
-			  return -1;
-		  }
-		  info_1->power_off_mode = val;
-      info_1->zero_speed_mode = 2;
-      rc = charger_partition_write(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, (void *)info_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to write\n", __func__);
-        return -EINVAL;
-      }
-      pr_info("[ChgPartition] rc: %d, info_1->power_off_mode: %u\n", rc, info_1->power_off_mode);
-      rc = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_1, sizeof(charger_partition_info_1));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to dealloc\n", __func__);
-        return -EINVAL;
-      }
-		  break;
-    case CHARGER_PARTITION_PROP_EU_MODE:
-      pr_err("ChgPartition debug set eumode enter");
-      rc = charger_partition_alloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_2, sizeof(charger_partition_info_2));
-      pr_err("ChgPartition debug alloc return");
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to alloc\n", __func__);
-        return -EINVAL;
-      }
-      info_2 = (charger_partition_info_2 *)charger_partition_read(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_2, sizeof(charger_partition_info_2));
-		  if(!info_2) {
-			  pr_err("[ChgPartition] info_2 failed to read\n");
-			  return -1;
-		  }
-      pr_err("ChgPartition debug set info_2");
-      info_2->eu_mode = val;
-      info_2->test = 0x34567890;
-      info_2->reserved = 0;
-      pr_err("ChgPartition debug set info_2 done");
-      rc = charger_partition_write(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_2, (void *)info_2, sizeof(charger_partition_info_2));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to write\n", __func__);
-        return -EINVAL;
-      }
-      pr_err("[ChgPartition] rc: %d, info_2->eu_mode: %u\n", rc, info_2->eu_mode);
-      rc = charger_partition_dealloc(CHARGER_PARTITION_HOST_KERNEL, CHARGER_PARTITION_INFO_2, sizeof(charger_partition_info_2));
-      if (rc < 0) {
-        pr_err("[ChgPartition] %s failed to dealloc\n", __func__);
-        return -EINVAL;
-      }
-      break;
-    default:
-      pr_err("[ChgPartition] %s unsupport handle type!\n", __func__);
-      break;
-  }
-  get_charger_partition_info_1();
-  return rc;
+	charger_partition_info_1 *info_1;
+	charger_partition_info_2 *info_2;
+	u8 host = CHARGER_PARTITION_HOST_KERNEL;
+	u8 block;
+	u32 size;
+	void *data;
+	int rc, release;
+
+	switch (type) {
+	case CHARGER_PARTITION_PROP_MISHOW:
+	case CHARGER_PARTITION_PROP_POWER_OFF_MODE:
+		block = CHARGER_PARTITION_INFO_1;
+		size = sizeof(*info_1);
+		break;
+	case CHARGER_PARTITION_PROP_EU_MODE:
+		block = CHARGER_PARTITION_INFO_2;
+		size = sizeof(*info_2);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	mutex_lock(&charger_partition_lock);
+	rc = charger_partition_alloc(host, block, size);
+	if (rc < 0)
+		goto out;
+	data = charger_partition_read(host, block, size);
+	if (!data) {
+		rc = -EIO;
+		goto dealloc;
+	}
+	if (type == CHARGER_PARTITION_PROP_EU_MODE) {
+		info_2 = data;
+		info_2->eu_mode = val;
+		info_2->test = 0x34567890;
+		info_2->reserved = 0;
+	} else {
+		info_1 = data;
+		if (type == CHARGER_PARTITION_PROP_POWER_OFF_MODE) {
+			info_1->power_off_mode = val;
+			info_1->zero_speed_mode = 2;
+		} else {
+			info_1->mishow = val;
+		}
+	}
+	rc = charger_partition_write(host, block, data, size);
+dealloc:
+	release = charger_partition_dealloc(host, block, size);
+	if (!rc)
+		rc = release;
+out:
+	mutex_unlock(&charger_partition_lock);
+	return rc;
 }
 EXPORT_SYMBOL_GPL(charger_partition_set_prop);
 
-int charger_partition_get_prop(int type, int *val)
+static int charger_partition_get_prop_locked(int type, int *val)
 {
   int rc = 0;
   charger_partition_info_1 *info_1 = NULL;
@@ -1612,6 +1462,18 @@ int charger_partition_get_prop(int type, int *val)
   pr_err("[ChgPartition] %s: %d is %d \n", __func__, type, *val);
   return 0;
 }
+
+int charger_partition_get_prop(int type, int *val)
+{
+	int rc;
+
+	if (!val || type < 0 || type > CHARGER_PARTITION_PROP_IS_MISHOW_KPOC)
+		return -EINVAL;
+	mutex_lock(&charger_partition_lock);
+	rc = charger_partition_get_prop_locked(type, val);
+	mutex_unlock(&charger_partition_lock);
+	return rc;
+}
 EXPORT_SYMBOL_GPL(charger_partition_get_prop);
 
 int charger_partition_get_eu_mode(void)
@@ -1633,7 +1495,8 @@ EXPORT_SYMBOL_GPL(charger_partition_get_is_mishow_kpoc);
 static int charger_partition_init(void)
 {
   charger_partition = (struct ChargerPartition *)kzalloc(sizeof(struct ChargerPartition), GFP_KERNEL);
-  pr_err("%s:init!", __func__);
+  if (!charger_partition)
+    return -ENOMEM;
   INIT_DELAYED_WORK(&charger_partition->charger_partition_work, charger_partition_work);
   schedule_delayed_work(&charger_partition->charger_partition_work, msecs_to_jiffies(CHARGER_WORK_DELAY_MS));
   return 0;
@@ -1641,10 +1504,16 @@ static int charger_partition_init(void)
 
 static void charger_partition_exit(void)
 {
+  if (!charger_partition)
+    return;
+  cancel_delayed_work_sync(&charger_partition->charger_partition_work);
+  mutex_lock(&charger_partition_lock);
   chg_parti_is_rdy = false;
-  cancel_delayed_work(&charger_partition->charger_partition_work);
+  if (charger_partition->sdev)
+    scsi_device_put(charger_partition->sdev);
   kfree(charger_partition);
-  pr_err("%s:exit!", __func__);
+  charger_partition = NULL;
+  mutex_unlock(&charger_partition_lock);
 }
 
 int touch_factory_enable(void)
@@ -1692,7 +1561,6 @@ static int StringToHex(char *str, unsigned char *out, unsigned int *outlen)
 }
 
 static RAW_NOTIFIER_HEAD(hboost_notifier);
-struct drm_panel *panel, *active_panel = NULL;
 
 int register_hboost_event_notifier(struct notifier_block *nb)
 {
@@ -6232,21 +6100,28 @@ static ssize_t charger_partition_poweroffmode_store(const struct class *c,
 					const struct class_attribute *attr,
 					const char *buf, size_t count)
 {
-	bool power_off_mode = 0;
+	bool power_off_mode;
+	int rc;
+
 	if (kstrtobool(buf, &power_off_mode))
 		return -EINVAL;
-	if (power_off_mode)
-		charger_partition_set_prop(CHARGER_PARTITION_PROP_POWER_OFF_MODE, 1);
-	else
-		charger_partition_set_prop(CHARGER_PARTITION_PROP_POWER_OFF_MODE, 2);
+	rc = charger_partition_set_prop(CHARGER_PARTITION_PROP_POWER_OFF_MODE,
+					power_off_mode ? 1 : 2);
+	if (rc < 0)
+		return rc;
 	return count;
 }
+
 static ssize_t charger_partition_poweroffmode_show(const struct class *c,
 					const struct class_attribute *attr, char *buf)
 {
-	uint32_t power_off_mode = 0;
-	charger_partition_get_prop(CHARGER_PARTITION_PROP_POWER_OFF_MODE, &power_off_mode);
-	return scnprintf(buf, PAGE_SIZE, "%u\n", power_off_mode);
+	int power_off_mode, rc;
+
+	rc = charger_partition_get_prop(CHARGER_PARTITION_PROP_POWER_OFF_MODE,
+					&power_off_mode);
+	if (rc < 0)
+		return rc;
+	return sysfs_emit(buf, "%d\n", power_off_mode);
 }
 static CLASS_ATTR_RW(charger_partition_poweroffmode);
 
@@ -6750,60 +6625,33 @@ static void panel_event_notifier_callback(enum panel_event_notifier_tag tag,
 	pr_info("%s, screen_state = %d\n", __func__, bcdev->screen_state);
 }
 
-static int charge_check_panel(struct device_node *np)
-{
-	int i;
-	int count;
-	struct device_node *pnode;
-	struct drm_panel *panel;
-
-	count = of_count_phandle_with_args(np, "panel", NULL);
-	if (count <= 0) {
-		pr_err("%s ERROR: count is negative !", __func__);
-		return 0;
-	}
-
-	for (i = 0; i < count; i++) {
-		pnode = of_parse_phandle(np, "panel", i);
-		if (!pnode) {
-			pr_err("%s ERROR: Cannot fine panel of node!", __func__);
-			return 0;
-		}
-		panel = of_drm_find_panel(pnode);
-		of_node_put(pnode);
-		if (!IS_ERR(panel)) {
-			active_panel = panel;
-			return 0;
-		}else{
-			active_panel = NULL;
-		}
-	}
-	return PTR_ERR(panel);
-}
-
 static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev)
 {
-	struct device_node *pnode;
-	void *cookie = NULL;
-	int rc;
-	int error = 0;
+	struct device_node *np, *pnode;
+	struct drm_panel *active_panel = NULL;
+	void *cookie;
+	int i, count, rc;
 
-	pnode = of_find_node_by_name(NULL, "charge-screen");
-	if (!pnode) {
-		pr_err("%s ERROR: Cannot find node with panel!", __func__);
+	np = of_find_node_by_name(NULL, "charge-screen");
+	if (!np)
 		return 0;
+
+	count = of_count_phandle_with_args(np, "panel", NULL);
+	for (i = 0; i < count; i++) {
+		pnode = of_parse_phandle(np, "panel", i);
+		if (!pnode)
+			continue;
+		active_panel = of_drm_find_panel(pnode);
+		of_node_put(pnode);
+		if (!IS_ERR_OR_NULL(active_panel))
+			break;
 	}
+	of_node_put(np);
 
-	error = charge_check_panel(pnode);
-	if (error == -EPROBE_DEFER)
-		pr_err("%s ERROR: Cannot fine panel of node!", __func__);
-
-
-	if (!active_panel) {
-		rc = PTR_ERR(panel);
-		if (rc != -EPROBE_DEFER)
-			dev_err(bcdev->dev, "Failed to find active panel, rc=%d\n", rc);
-		return rc;
+	/* Charging must remain available in recovery without a display driver. */
+	if (IS_ERR_OR_NULL(active_panel)) {
+		dev_warn(bcdev->dev, "No active charger panel found\n");
+		return 0;
 	}
 
 	cookie = panel_event_notifier_register(
@@ -7066,7 +6914,6 @@ static int battery_chg_probe(struct platform_device *pdev)
 	if (!bcdev->ss_auth_data)
 		return -ENOMEM;
 
-	charger_partition_init();
 	mutex_init(&bcdev->rw_lock);
 	init_rwsem(&bcdev->state_sem);
 	init_completion(&bcdev->ack);
@@ -7208,8 +7055,11 @@ static int battery_chg_probe(struct platform_device *pdev)
 	if (rc < 0)
 		pr_debug("Failed to read charge_control_en, rc = %d\n", rc);
 
+	if (charger_partition_init())
+		dev_err(dev, "Failed to initialize charger partition\n");
 	return 0;
 error:
+	g_bcdev = NULL;
 	down_write(&bcdev->state_sem);
 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
 	bcdev->initialized = false;
@@ -7240,6 +7090,8 @@ static int battery_chg_remove(struct platform_device *pdev)
 		panel_event_notifier_unregister(bcdev->notifier_cookie);
 
 	charger_partition_exit();
+	cancel_delayed_work_sync(&bcdev->update_poweroff_chg_icl_work);
+	g_bcdev = NULL;
 	device_init_wakeup(bcdev->dev, false);
 	debugfs_remove_recursive(bcdev->debugfs_dir);
 	class_unregister(&bcdev->battery_class);
