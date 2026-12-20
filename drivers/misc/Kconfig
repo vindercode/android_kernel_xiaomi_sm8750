@@ -604,6 +604,7 @@ source "drivers/misc/cardreader/Kconfig"
 source "drivers/misc/uacce/Kconfig"
 source "drivers/misc/pvpanic/Kconfig"
 source "drivers/misc/mchp_pci1xxxx/Kconfig"
+
 config XIAOMI_HARDWARE_INFO
 	tristate "Xiaomi hardware identification"
 	depends on ARCH_QCOM && PROC_FS
@@ -617,6 +618,7 @@ endif
 
 if MACH_XIAOMI_MIST && ANDROID_VENDOR_HOOKS
 source "drivers/misc/xiaomi/iorap2/Kconfig"
+source "drivers/misc/xiaomi/mi_wq_dynamic_priority/Kconfig"
 endif
 
 endmenu
