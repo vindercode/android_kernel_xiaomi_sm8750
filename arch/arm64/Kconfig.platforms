@@ -333,6 +333,12 @@ config ARCH_RAVELIN
           This enables support for the Qualcomm Technologies, Inc.'s
           RAVELIN chipset. If you do not wish to build a kernel that
 
+config MACH_XIAOMI_MIST
+	bool "Xiaomi Mist"
+	depends on ARCH_PARROT && ARCH_RAVELIN
+	help
+	  Select the Mist board drivers and the Xiaomi charger protocol.
+
 config ARCH_MONACO
         bool "Enable Support for Qualcomm Technologies, Inc. MONACO"
         depends on ARCH_QCOM
