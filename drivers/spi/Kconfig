@@ -1227,6 +1227,12 @@ config SPI_SPIDEV
 	help
 	  This supports user mode SPI protocol drivers.
 
+config SPI_SPIDEV_CUSTOM
+	tristate "Mist infrared SPI interface"
+	depends on MACH_XIAOMI_MIST && SPI_SPIDEV = n
+	help
+	  Provide the lct-ir-spi interface used by the infrared HAL.
+
 config SPI_LOOPBACK_TEST
 	tristate "spi loopback test framework support"
 	depends on m
