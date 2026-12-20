@@ -1048,8 +1048,13 @@ config QCOM_MEM_HOOKS
 	  If unsure, say 'M' here to ensure that the hooks are compiled
 	  in.
 
+config RUST_DETECTION
+	tristate "Mist USB connector moisture detection"
+	depends on MACH_XIAOMI_MIST && QCOM_FSA4480_I2C
+
 config QCOM_FSA4480_I2C
 	tristate "Fairchild FSA4480 chip with I2C"
+	depends on !MACH_XIAOMI_MIST || UCSI_QTI_GLINK
 	select REGMAP_I2C
 	depends on I2C
 	help

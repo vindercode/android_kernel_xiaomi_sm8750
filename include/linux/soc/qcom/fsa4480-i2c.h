@@ -16,6 +16,11 @@ enum fsa_function {
 	FSA_EVENT_MAX,
 };
 
+#ifdef CONFIG_MACH_XIAOMI_MIST
+int rust_detection_workfunc_open(void);
+int rust_detection_workfunc_close(void);
+#endif
+
 #if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
 int fsa4480_switch_event(struct device_node *node,
 			 enum fsa_function event);
