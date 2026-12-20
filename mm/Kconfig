@@ -1356,4 +1356,8 @@ config LOCK_MM_AND_FIND_VMA
 
 source "mm/damon/Kconfig"
 
+if MACH_XIAOMI_MIST && ANDROID_VENDOR_HOOKS
+source "mm/dynamic_readahead/Kconfig"
+endif
+
 endmenu
