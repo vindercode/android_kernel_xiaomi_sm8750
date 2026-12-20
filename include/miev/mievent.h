@@ -40,7 +40,7 @@ void cdev_tevent_destroy(struct misight_mievent *event);
 struct misight_mievent *cdev_tevent_alloc(unsigned int eventid)
 {
 
-	return NULL; 
+	return NULL;
 }
 int cdev_tevent_add_int(struct misight_mievent *event, const char *key,
                         long value)
