@@ -98,6 +98,7 @@ struct gdsc {
 	bool			no_status_check_on_disable;
 	bool			is_gdsc_enabled;
 	bool			is_gdsc_hw_ctrl_mode;
+	bool			hw_vote_released;
 	bool			is_root_clk_voted;
 	bool			reset_aon;
 	bool			pm_ops;
@@ -341,19 +342,33 @@ static int gdsc_enable(struct regulator_dev *rdev)
 		return 0;
 
 	if (sc->root_en || sc->force_root_en) {
-		clk_prepare_enable(sc->clocks[sc->root_clk_idx]);
+		ret = clk_prepare_enable(sc->clocks[sc->root_clk_idx]);
+		if (ret)
+			return ret;
 		sc->is_root_clk_voted = true;
 	}
 
-	regmap_read(sc->regmap, REG_OFFSET, &regval);
-	if (regval & HW_CONTROL_MASK) {
+	ret = regmap_read(sc->regmap, REG_OFFSET, &regval);
+	if (ret)
+		goto unvote_root;
+
+	if ((regval & HW_CONTROL_MASK) && !sc->hw_vote_released) {
 		dev_warn(&rdev->dev, "Invalid enable while %s is under HW control\n",
 				sc->rdesc.name);
-		return -EBUSY;
+		ret = -EBUSY;
+		goto unvote_root;
 	}
 
 	if (sc->clk_ctrl_count)
 		gdsc_clk_ctrl(sc, true);
+
+	/*
+	 * Restore the vote dropped by gdsc_disable() in hardware mode.
+	 * The parent is back on. The RSC still owns the power transition
+	 * and checks for completion when it exits idle.
+	 */
+	if (regval & HW_CONTROL_MASK)
+		goto vote_restored;
 
 	if (sc->toggle_logic) {
 		for (i = 0; i < sc->path_count; i++) {
@@ -451,6 +466,7 @@ static int gdsc_enable(struct regulator_dev *rdev)
 		sc->resets_asserted = false;
 	}
 
+vote_restored:
 	/*
 	 * If clocks to this power domain were already on, they will take an
 	 * additional 4 clock cycles to re-enable after the rail is enabled.
@@ -467,7 +483,16 @@ static int gdsc_enable(struct regulator_dev *rdev)
 		sc->is_root_clk_voted = false;
 	}
 
+	sc->hw_vote_released = false;
 	sc->is_gdsc_enabled = true;
+
+	return 0;
+
+unvote_root:
+	if (sc->is_root_clk_voted) {
+		clk_disable_unprepare(sc->clocks[sc->root_clk_idx]);
+		sc->is_root_clk_voted = false;
+	}
 
 	return ret;
 }
@@ -503,7 +528,9 @@ static int gdsc_disable(struct regulator_dev *rdev)
 		}
 	}
 
-	regmap_read(sc->regmap, REG_OFFSET, &regval);
+	ret = regmap_read(sc->regmap, REG_OFFSET, &regval);
+	if (ret)
+		goto done;
 	hw_ctrl_mode = regval & HW_CONTROL_MASK;
 
 	if (sc->clk_ctrl_count)
@@ -579,6 +606,7 @@ static int gdsc_disable(struct regulator_dev *rdev)
 		sc->is_root_clk_voted = false;
 	}
 
+	sc->hw_vote_released = hw_ctrl_mode && sc->is_gdsc_enabled;
 	sc->is_gdsc_enabled = false;
 
 done:
@@ -707,6 +735,7 @@ static int gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
 			if (ret)
 				goto done;
 		}
+		sc->hw_vote_released = false;
 		sc->is_gdsc_hw_ctrl_mode = false;
 		break;
 	default:
